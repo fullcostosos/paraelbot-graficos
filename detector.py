@@ -26,7 +26,10 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 
-SYMBOLS = ["XAU/USD"]  # luego añadimos: "USD/CAD", "BTC/USD", ...
+SYMBOLS = ["XAU/USD", "USD/JPY", "EUR/JPY", "AUD/JPY", "USD/CHF", "EUR/USD"]
+VALIDADOS = {"XAU/USD"}  # pares con estadísticas propias; los demás avisan como "(sin validar)"
+DECIMALES = {"XAU/USD": 2, "BTC/USD": 2, "USD/JPY": 3, "EUR/JPY": 3, "AUD/JPY": 3,
+             "USD/CHF": 5, "EUR/USD": 5}
 INTERVAL = "15min"
 CANDLE_MIN = 15
 
@@ -44,7 +47,10 @@ PEAK_FRESH = 3
 # ---- Resultado, riesgo y filtros ----
 HORIZON_H = 12                 # horas que se vigila cada alerta
 HORIZON = HORIZON_H * 60 // CANDLE_MIN
-SPREAD = {"XAU/USD": 0.30}     # spread aproximado en precio (ajústalo a tu broker)
+SPREAD = {                     # spread aproximado en precio (ajústalo a tu broker)
+    "XAU/USD": 0.30, "USD/JPY": 0.010, "EUR/JPY": 0.016, "AUD/JPY": 0.019,
+    "USD/CHF": 0.00013, "EUR/USD": 0.00008,
+}
 SL_BUFFER_ATR = 0.25           # colchón sobre el máximo para el SL
 REF_TP_ATR = 1.5               # "éxito" de referencia: baja 1.5 ATR antes de tocar el SL sobre el máximo
 VIERNES_CORTE_NY = 14          # no se cuentan alertas del viernes desde esta hora de Nueva York (None = sin filtro)
@@ -267,7 +273,7 @@ def evaluar(s, fut, spread):
         "exito_r50": 1 if fill >= 0.5 else 0,
         "fill_max_pct": round(fill * 100, 1),
         "mae_ref_atr": None if mae is None else round(mae, 2),
-        "riesgo_pts": round(sls["máx"] - entry, 2),
+        "riesgo_pts": round(sls["máx"] - entry, 6),
         "riesgo_atr": round((sls["máx"] - entry) / a, 2),
         "combos": combos,
     }
@@ -304,16 +310,16 @@ def fila_csv(sym, s, ev):
         "simbolo": sym, "vela_t": t.strftime("%Y-%m-%d %H:%M"), "dia": t.strftime("%a"),
         "setup": s.get("setup", ""), "viernes_tarde": int(s["tarde"]),
         "sesion": s["ses"]["sesion"], "min_apertura": s["ses"]["min_apertura"],
-        "horas_fuera": s["ses"]["horas_fuera"], "precio": round(s["price"], 3),
-        "peak": round(s["peak"], 3), "base": round(s["base"], 3),
-        "acc_hi": round(s["acc_hi"], 3), "acc_lo": round(s["acc_lo"], 3),
-        "atr": round(s["atr"], 3), "impulso": round(s["impulse"], 3),
+        "horas_fuera": s["ses"]["horas_fuera"], "precio": round(s["price"], 6),
+        "peak": round(s["peak"], 6), "base": round(s["base"], 6),
+        "acc_hi": round(s["acc_hi"], 6), "acc_lo": round(s["acc_lo"], 6),
+        "atr": round(s["atr"], 6), "impulso": round(s["impulse"], 6),
         "impulso_atr": round(s["impulse"] / s["atr"], 2), "acc_len": s["acc"],
         "acc_frac": round(s["frac"], 3), "libre_atr": round(s["libre_atr"], 2),
         "eff": round(s["eff"], 3), "mechas": round(s["mechas"], 3),
         "alcistas": round(s["alcistas"], 3), "deriva_atr": round(s["deriva"], 2),
         "vel_imp_atr": round(s["vel_imp"], 3),
-        "riesgo_pts": round(s["sl"] - s["price"], 2),
+        "riesgo_pts": round(s["sl"] - s["price"], 6),
         "riesgo_atr": round((s["sl"] - s["price"]) / s["atr"], 2),
         "estado": "pendiente", "exito_ref": "", "exito_r50": "", "fill_max_pct": "",
         "mae_ref_atr": "", "mi_resultado": "", "comentario": "",
@@ -933,6 +939,11 @@ def confirmacion(sym, dias):
 
 # ------------------------------------------------------------------ avisos
 def mensaje(sym, s):
+    dec = DECIMALES.get(sym, 2)
+
+    def f(v):
+        return f"{v:.{dec}f}"
+
     ses = s["ses"]
     ctx = (f"Fuera de sesión ({ses['horas_fuera']} h tras el último cierre)" if ses["sesion"] == "Fuera"
            else f"Sesión {ses['sesion']} ({ses['min_apertura']} min desde la apertura)")
@@ -940,13 +951,13 @@ def mensaje(sym, s):
     return (
         f"{sym} 15m — posible VENTA\n"
         f"{ctx}\n"
-        f"Impulso: {s['impulse']:.2f} ({s['impulse'] / s['atr']:.1f} ATR)\n"
-        f"Acumulación: {s['acc']} velas, rango {s['acc_hi'] - s['acc_lo']:.2f} "
+        f"Impulso: {f(s['impulse'])} ({s['impulse'] / s['atr']:.1f} ATR)\n"
+        f"Acumulación: {s['acc']} velas, rango {f(s['acc_hi'] - s['acc_lo'])} "
         f"({s['frac'] * 100:.0f}% del impulso)\n"
-        f"Zona: {s['acc_lo']:.2f} – {s['acc_hi']:.2f}\n"
-        f"Precio: {s['price']:.2f}\n"
-        f"SL sobre el máximo: {s['sl']:.2f} (riesgo {riesgo:.2f} pts, {riesgo / s['atr']:.1f} ATR)\n"
-        f"Espacio libre hasta la base: {s['acc_lo'] - s['base']:.2f} (base {s['base']:.2f})\n"
+        f"Zona: {f(s['acc_lo'])} – {f(s['acc_hi'])}\n"
+        f"Precio: {f(s['price'])}\n"
+        f"SL sobre el máximo: {f(s['sl'])} (riesgo {f(riesgo)}, {riesgo / s['atr']:.1f} ATR)\n"
+        f"Espacio libre hasta la base: {f(s['acc_lo'] - s['base'])} (base {f(s['base'])})\n"
         f"Calidad de la subida: limpieza {s['eff']:.2f}, mechas {s['mechas'] * 100:.0f}%"
     )
 
@@ -964,6 +975,7 @@ def telegram(text):
                                    data=data, timeout=30).read()
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"Telegram {e.code}: {e.read().decode(errors='replace')}") from None
+
 
 def enviar_email(asunto, text):
     user = os.environ["EMAIL_USER"]
@@ -1005,9 +1017,10 @@ def backtest(sym):
     for s in generar_alertas(c):
         cierre = s["vela_t"] + timedelta(minutes=CANDLE_MIN)
         etiqueta = " (viernes tarde, se ignora)" if s["tarde"] else ""
+        dec = DECIMALES.get(sym, 2)
         print(f"{sym} | alerta {cierre:%Y-%m-%d %H:%M} UTC | {s['ses']['sesion']} | "
-              f"impulso {s['impulse']:.2f} | zona {s['acc_lo']:.2f}-{s['acc_hi']:.2f} | "
-              f"precio {s['price']:.2f}{etiqueta}")
+              f"impulso {s['impulse']:.{dec}f} | zona {s['acc_lo']:.{dec}f}-{s['acc_hi']:.{dec}f} | "
+              f"precio {s['price']:.{dec}f}{etiqueta}")
     print(f"{sym}: {c[0]['t']:%Y-%m-%d} a {c[-1]['t']:%Y-%m-%d}")
 
 
@@ -1053,7 +1066,7 @@ def main():
     state = load_state()
     fallo = False
     for k, sym in enumerate(SYMBOLS):
-        if k:
+        if k and len(SYMBOLS) > 7:
             time.sleep(8)  # el plan gratis permite 8 llamadas por minuto
         try:
             c = fetch(sym)
@@ -1064,7 +1077,8 @@ def main():
                 if s["tarde"]:
                     print(f"{sym}: señal de viernes tarde, no se avisa")
                 else:
-                    notificar(f"🔔 {sym} 15m — posible VENTA", mensaje(sym, s))
+                    etiqueta = "" if sym in VALIDADOS else " (sin validar)"
+                    notificar(f"🔔 {sym} 15m — posible VENTA{etiqueta}", mensaje(sym, s))
                     print(f"Alerta enviada: {sym}")
                     try:
                         registrar_vivo(sym, s)
